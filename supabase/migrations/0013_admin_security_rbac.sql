@@ -92,7 +92,7 @@ create index admin_audit_events_actor_idx on public.admin_audit_events(actor_id,
 create table public.security_events (
   id bigint generated always as identity primary key,
   actor_id uuid references public.profiles(id) on delete set null,
-  event_type text not null check (event_type in ('login_success', 'login_failed', 'rate_limited', 'mfa_failed', 'unauthorized_access', 'session_revoked')),
+  event_type text not null check (event_type in ('login_success', 'login_failed', 'rate_limited', 'mfa_failed', 'recovery_code_used', 'unauthorized_access', 'session_revoked')),
   identifier_hash text,
   ip_hash text,
   metadata jsonb not null default '{}'::jsonb check (jsonb_typeof(metadata) = 'object'),
@@ -150,6 +150,16 @@ create table public.license_uses (
   unique(license_id, request_id)
 );
 create index license_uses_user_idx on public.license_uses(user_id, used_at desc);
+create table public.license_owner_history (
+  id bigint generated always as identity primary key,
+  license_id uuid not null references public.licenses(id) on delete cascade,
+  previous_user_id uuid references public.profiles(id) on delete set null,
+  new_user_id uuid references public.profiles(id) on delete set null,
+  actor_id uuid references public.profiles(id) on delete set null,
+  changed_at timestamptz not null default now()
+);
+create index license_owner_history_license_idx on public.license_owner_history(license_id,changed_at desc);
+create index license_owner_history_user_idx on public.license_owner_history(new_user_id,changed_at desc);
 
 create table public.system_settings (
   key text primary key check (key in (
@@ -181,6 +191,7 @@ alter table public.security_events enable row level security;
 alter table public.auth_rate_limits enable row level security;
 alter table public.licenses enable row level security;
 alter table public.license_uses enable row level security;
+alter table public.license_owner_history enable row level security;
 alter table public.system_settings enable row level security;
 
 create or replace function public.admin_session_authorized()
@@ -315,7 +326,7 @@ begin
   returning id into v_id;
   if v_id is null then raise exception 'Could not create the recovery session'; end if;
   insert into public.security_events(actor_id, event_type, metadata)
-    values (v_user_id, 'mfa_failed', jsonb_build_object('method', 'recovery_code_used'));
+    values (v_user_id, 'recovery_code_used', '{}'::jsonb);
   return true;
 end;
 $$;
@@ -410,7 +421,7 @@ declare
   v_identifier_hash text;
   v_ip_hash text;
 begin
-  if v_event not in ('login_success', 'login_failed', 'rate_limited', 'mfa_failed', 'unauthorized_access', 'session_revoked') then return; end if;
+  if v_event not in ('login_success', 'login_failed', 'rate_limited', 'mfa_failed', 'recovery_code_used', 'unauthorized_access', 'session_revoked') then return; end if;
   if identifier is not null then v_identifier_hash := encode(extensions.digest(lower(trim(identifier)), 'sha256'), 'hex'); end if;
   if client_ip is not null then v_ip_hash := encode(extensions.digest(trim(client_ip), 'sha256'), 'hex'); end if;
   insert into public.security_events(actor_id, event_type, identifier_hash, ip_hash)
@@ -427,7 +438,12 @@ begin
   if setting_key not in ('site_name', 'maintenance_mode', 'registration_enabled', 'license_personal_enabled', 'license_universal_enabled', 'admin_session_hours', 'login_attempt_limit', 'login_lock_minutes') then
     raise exception 'Unsupported system setting';
   end if;
-  if jsonb_typeof(setting_value) not in ('string', 'number', 'boolean') then raise exception 'Invalid setting value'; end if;
+  if setting_key in ('maintenance_mode','registration_enabled','license_personal_enabled','license_universal_enabled') and jsonb_typeof(setting_value)<>'boolean' then raise exception 'Boolean setting required'; end if;
+  if setting_key='site_name' and (jsonb_typeof(setting_value)<>'string' or length(trim(setting_value#>>'{}')) not between 1 and 80) then raise exception 'Invalid site name'; end if;
+  if setting_key in ('admin_session_hours','login_attempt_limit','login_lock_minutes') and jsonb_typeof(setting_value)<>'number' then raise exception 'Numeric setting required'; end if;
+  if setting_key='admin_session_hours' and ((setting_value#>>'{}')::numeric<1 or (setting_value#>>'{}')::numeric>12 or trunc((setting_value#>>'{}')::numeric)<>(setting_value#>>'{}')::numeric) then raise exception 'Session hours must be between 1 and 12'; end if;
+  if setting_key='login_attempt_limit' and ((setting_value#>>'{}')::numeric<3 or (setting_value#>>'{}')::numeric>100 or trunc((setting_value#>>'{}')::numeric)<>(setting_value#>>'{}')::numeric) then raise exception 'Login attempts must be between 3 and 100'; end if;
+  if setting_key='login_lock_minutes' and ((setting_value#>>'{}')::numeric<1 or (setting_value#>>'{}')::numeric>120 or trunc((setting_value#>>'{}')::numeric)<>(setting_value#>>'{}')::numeric) then raise exception 'Lock duration must be between 1 and 120 minutes'; end if;
   insert into public.system_settings(key, value, updated_by, updated_at)
     values (setting_key, setting_value, auth.uid(), now())
   on conflict (key) do update set value = excluded.value, updated_by = excluded.updated_by, updated_at = now();
@@ -496,7 +512,7 @@ create policy "settings read" on public.system_settings for select to authentica
   using ((select public.has_admin_permission('settings.view')));
 
 revoke all on public.admin_mfa_recovery_codes, public.auth_rate_limits,
-  public.licenses, public.license_uses from anon, authenticated;
+  public.licenses, public.license_uses, public.license_owner_history from anon, authenticated;
 grant select on public.admin_roles, public.admin_permissions, public.admin_role_permissions,
   public.admin_audit_events, public.security_events, public.admin_sessions, public.system_settings to authenticated;
 
@@ -505,7 +521,7 @@ returns table(
   total_users bigint, active_users bigint, suspended_users bigint, banned_users bigint,
   total_videos bigint, total_games bigint, total_licenses bigint,
   active_licenses bigint, revoked_licenses bigint, personal_licenses bigint,
-  universal_licenses bigint, administrator_count bigint
+  universal_licenses bigint, administrator_count bigint, total_views bigint, total_likes bigint, total_comments bigint, total_downloads bigint
 ) language plpgsql stable security definer set search_path = '' as $$
 begin
   if not public.has_admin_permission('dashboard.view') then raise exception 'Permission denied'; end if;
@@ -521,7 +537,8 @@ begin
     (select count(*) from public.licenses where status = 'revoked'),
     (select count(*) from public.licenses where license_type = 'personal'),
     (select count(*) from public.licenses where license_type = 'universal'),
-    (select count(*) from public.profiles where role in ('moderator', 'admin', 'super_admin') and status = 'active');
+    (select count(*) from public.profiles where role in ('moderator', 'admin', 'super_admin') and status = 'active'),
+    (select count(*) from public.video_views), (select count(*) from public.video_likes), (select count(*) from public.video_comments), (select count(*) from public.downloads);
 end;
 $$;
 revoke all on function public.admin_overview_stats() from public;
@@ -566,3 +583,418 @@ end;
 $$;
 revoke all on function public.admin_list_user_activity(uuid) from public;
 grant execute on function public.admin_list_user_activity(uuid) to authenticated;
+
+-- License keys are generated and hashed in the database. Plaintext is returned
+-- only once by admin_create_license and is never written to persistent tables.
+create or replace function public.admin_create_license(license_kind text, target_game_id uuid default null, target_user_id uuid default null)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  v_key text;
+  v_game_title text;
+  v_license_id uuid;
+begin
+  if not public.has_admin_permission('licenses.manage') then raise exception 'Permission denied'; end if;
+  if license_kind not in ('personal', 'universal') then raise exception 'Invalid license type'; end if;
+  if license_kind = 'personal' and target_game_id is null then raise exception 'Personal keys require a game'; end if;
+  if license_kind = 'universal' and target_game_id is not null then raise exception 'Universal keys cannot target one game'; end if;
+  if target_user_id is not null and not exists(select 1 from public.profiles where id = target_user_id and status = 'active') then raise exception 'Active account required'; end if;
+  if license_kind = 'personal' then
+    select title into v_game_title from public.games where id = target_game_id and status = 'published' and supports_personal_license;
+    if v_game_title is null then raise exception 'Game does not support personal licenses'; end if;
+  end if;
+  v_key := 'LGM-' || upper(encode(extensions.gen_random_bytes(16), 'hex'));
+  insert into public.licenses(key_hash, key_prefix, key_suffix, license_type, user_id, game_id, created_by, bound_at)
+    values (extensions.digest(regexp_replace(v_key, '[^A-Za-z0-9]', '', 'g'), 'sha256'), left(v_key, 8), right(v_key, 4), license_kind, target_user_id, target_game_id, auth.uid(), case when target_user_id is null then null else now() end) returning id into v_license_id;
+  if target_user_id is not null then insert into public.license_owner_history(license_id,previous_user_id,new_user_id,actor_id) values(v_license_id,null,target_user_id,auth.uid()); end if;
+  insert into public.admin_audit_events(actor_id, action, target_type, target_id, metadata)
+    values (auth.uid(), 'license.create', 'license', v_license_id::text,
+      jsonb_build_object('license_type', license_kind, 'game_id', target_game_id, 'assigned', target_user_id is not null));
+  return v_key;
+end;
+$$;
+revoke all on function public.admin_create_license(text, uuid, uuid) from public;
+grant execute on function public.admin_create_license(text, uuid, uuid) to authenticated;
+
+create or replace function public.admin_revoke_license(target_license_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('licenses.manage') then raise exception 'Permission denied'; end if;
+  update public.licenses set status = 'revoked', revoked_at = now() where id = target_license_id and status = 'active';
+  if not found then raise exception 'Active license not found'; end if;
+end;
+$$;
+revoke all on function public.admin_revoke_license(uuid) from public;
+grant execute on function public.admin_revoke_license(uuid) to authenticated;
+
+create or replace function public.admin_reassign_license(target_license_id uuid, target_user_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_type text;
+  v_game uuid;
+  v_previous_user uuid;
+begin
+  if not public.has_admin_permission('licenses.manage') then raise exception 'Permission denied'; end if;
+  if not exists(select 1 from public.profiles where id = target_user_id and status = 'active') then raise exception 'Active account required'; end if;
+  select license_type, game_id, user_id into v_type, v_game, v_previous_user from public.licenses where id = target_license_id and status = 'active' for update;
+  if v_type is null then raise exception 'Active license not found'; end if;
+  if v_type = 'personal' and exists(select 1 from public.licenses where license_type = 'personal' and game_id = v_game and user_id = target_user_id and status = 'active' and id <> target_license_id) then raise exception 'Account already owns an active personal license for this game'; end if;
+  update public.licenses set user_id = target_user_id, bound_at = now() where id = target_license_id;
+  if v_previous_user is distinct from target_user_id then insert into public.license_owner_history(license_id,previous_user_id,new_user_id,actor_id) values(target_license_id,v_previous_user,target_user_id,auth.uid()); end if;
+  insert into public.admin_audit_events(actor_id, action, target_type, target_id, metadata)
+    values(auth.uid(), 'license.reassign', 'license', target_license_id::text, jsonb_build_object('target_user_id', target_user_id));
+end;
+$$;
+revoke all on function public.admin_reassign_license(uuid, uuid) from public;
+grant execute on function public.admin_reassign_license(uuid, uuid) to authenticated;
+
+create or replace function public.redeem_license(license_key text, target_game_id uuid, p_request_id uuid)
+returns boolean language plpgsql security definer set search_path = '' as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_key text := upper(regexp_replace(trim(coalesce(license_key, '')), '[^A-Za-z0-9]', '', 'g'));
+  v_license public.licenses%rowtype;
+  v_supported boolean;
+  v_inserted uuid;
+  v_enabled boolean;
+begin
+  if v_user_id is null or p_request_id is null then raise exception 'Sign in required'; end if;
+  if length(v_key) <> 35 or left(v_key, 3) <> 'LGM' then raise exception 'Invalid license key'; end if;
+  if not exists(select 1 from public.profiles where id = v_user_id and status = 'active') then raise exception 'Active account required'; end if;
+  select * into v_license from public.licenses where key_hash = extensions.digest(v_key, 'sha256') for update;
+  if not found or v_license.status <> 'active' then raise exception 'License is invalid or revoked'; end if;
+  if v_license.user_id is not null and v_license.user_id <> v_user_id then raise exception 'License belongs to another account'; end if;
+  select coalesce((value#>>'{}')::boolean,true) into v_enabled from public.system_settings where key=case when v_license.license_type='personal' then 'license_personal_enabled' else 'license_universal_enabled' end;
+  if coalesce(v_enabled,true)=false then raise exception 'This license type is currently disabled'; end if;
+  select case when v_license.license_type = 'personal' then supports_personal_license else supports_universal_license end
+    into v_supported from public.games where id = target_game_id and status = 'published';
+  if coalesce(v_supported, false) is false then raise exception 'Game does not support this license'; end if;
+  if v_license.license_type = 'personal' and v_license.game_id <> target_game_id then raise exception 'Personal license is for a different game'; end if;
+  if v_license.user_id is null then
+    update public.licenses set user_id = v_user_id, bound_at = now() where id = v_license.id and user_id is null;
+    if not found then raise exception 'License binding conflict'; end if;
+    insert into public.license_owner_history(license_id,previous_user_id,new_user_id,actor_id) values(v_license.id,null,v_user_id,v_user_id);
+  end if;
+  insert into public.license_uses(license_id, user_id, game_id, request_id)
+    values(v_license.id, v_user_id, target_game_id, p_request_id)
+    on conflict(license_id, request_id) do nothing returning id into v_inserted;
+  if v_inserted is null then
+    if exists(select 1 from public.license_uses where license_id = v_license.id and request_id = p_request_id and user_id = v_user_id and game_id = target_game_id) then return true; end if;
+    raise exception 'Request replay detected';
+  end if;
+  update public.licenses set use_count = use_count + 1, last_used_at = now() where id = v_license.id and status = 'active';
+  return true;
+end;
+$$;
+revoke all on function public.redeem_license(text, uuid, uuid) from public;
+grant execute on function public.redeem_license(text, uuid, uuid) to authenticated;
+
+create or replace function public.admin_list_licenses(p_type text default null, p_status text default null, p_search text default null)
+returns table(id uuid, license_type text, status text, key_prefix text, key_suffix text, user_id uuid,
+  username text, game_id uuid, game_title text, created_at timestamptz, revoked_at timestamptz,
+  use_count bigint, last_used_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('licenses.view') then raise exception 'Permission denied'; end if;
+  return query select l.id,l.license_type,l.status,l.key_prefix,l.key_suffix,l.user_id,p.username,l.game_id,g.title,l.created_at,l.revoked_at,l.use_count,l.last_used_at
+    from public.licenses l left join public.profiles p on p.id=l.user_id left join public.games g on g.id=l.game_id
+    where (p_type is null or l.license_type=p_type)
+      and (p_status is null or l.status=p_status)
+      and (p_search is null or l.key_prefix ilike '%'||p_search||'%' or p.username ilike '%'||p_search||'%' or g.title ilike '%'||p_search||'%')
+    order by l.created_at desc limit 200;
+end;
+$$;
+revoke all on function public.admin_list_licenses(text,text,text) from public;
+grant execute on function public.admin_list_licenses(text,text,text) to authenticated;
+
+create table public.announcements (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (length(title) between 1 and 180),
+  body text not null check (length(body) between 1 and 12000),
+  image_url text,
+  category text not null check (category in ('announcement','update','maintenance','important','event','link','personal_message')),
+  priority text not null default 'normal' check (priority in ('low','normal','high','urgent')),
+  audience text not null default 'all' check (audience in ('all','targeted')),
+  links jsonb not null default '[]'::jsonb check (jsonb_typeof(links)='array' and jsonb_array_length(links)<=8),
+  status text not null default 'draft' check (status in ('draft','scheduled','published','archived')),
+  publish_at timestamptz,
+  expires_at timestamptz,
+  created_by uuid references public.profiles(id) on delete set null,
+  updated_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  archived_at timestamptz,
+  check (image_url is null or public.is_http_url(image_url)),
+  check (expires_at is null or publish_at is null or expires_at > publish_at),
+  check (audience <> 'targeted' or category='personal_message')
+);
+create index announcements_published_idx on public.announcements(status,publish_at desc,created_at desc);
+create index announcements_category_idx on public.announcements(category,status);
+create table public.announcement_recipients (
+  announcement_id uuid not null references public.announcements(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  added_at timestamptz not null default now(),
+  primary key(announcement_id,user_id)
+);
+create index announcement_recipients_user_idx on public.announcement_recipients(user_id,announcement_id);
+create table public.announcement_reads (
+  announcement_id uuid not null references public.announcements(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key(announcement_id,user_id)
+);
+create index announcement_reads_user_idx on public.announcement_reads(user_id,read_at desc);
+create table public.announcement_clicks (
+  id bigint generated always as identity primary key,
+  announcement_id uuid not null references public.announcements(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  link_index smallint not null check(link_index between 0 and 7),
+  created_at timestamptz not null default now()
+);
+create index announcement_clicks_announcement_idx on public.announcement_clicks(announcement_id,created_at desc);
+alter table public.announcements enable row level security;
+alter table public.announcement_recipients enable row level security;
+alter table public.announcement_reads enable row level security;
+alter table public.announcement_clicks enable row level security;
+revoke all on public.announcements,public.announcement_recipients,public.announcement_reads,public.announcement_clicks from anon,authenticated;
+create trigger announcements_admin_audit after insert or update or delete on public.announcements for each row execute function public.log_admin_row_change();
+
+create or replace function public.admin_save_announcement(
+  announcement_id uuid, announcement_title text, announcement_body text, announcement_image text,
+  announcement_category text, announcement_priority text, announcement_audience text,
+  announcement_links jsonb, announcement_status text, announcement_publish_at timestamptz,
+  announcement_expires_at timestamptz, recipient_ids uuid[] default '{}'
+) returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  v_id uuid := coalesce(announcement_id,gen_random_uuid());
+  v_count integer;
+  v_item jsonb;
+begin
+  if not public.has_admin_permission('notifications.manage') then raise exception 'Permission denied'; end if;
+  if length(trim(coalesce(announcement_title,''))) not between 1 and 180 or length(coalesce(announcement_body,'')) not between 1 and 12000 then raise exception 'Invalid announcement title or body'; end if;
+  if announcement_category not in ('announcement','update','maintenance','important','event','link','personal_message') then raise exception 'Invalid category'; end if;
+  if announcement_priority not in ('low','normal','high','urgent') or announcement_audience not in ('all','targeted') then raise exception 'Invalid announcement settings'; end if;
+  if announcement_status not in ('draft','scheduled','published','archived') then raise exception 'Invalid status'; end if;
+  if announcement_image is not null and not public.is_http_url(announcement_image) then raise exception 'Image URL must use HTTP or HTTPS'; end if;
+  if announcement_status='scheduled' and announcement_publish_at is null then raise exception 'Scheduled announcements need a publish time'; end if;
+  if announcement_expires_at is not null and announcement_publish_at is not null and announcement_expires_at<=announcement_publish_at then raise exception 'Expiry must be after publication'; end if;
+  if announcement_audience='targeted' and announcement_category<>'personal_message' then raise exception 'Only personal messages can be targeted'; end if;
+  if jsonb_typeof(coalesce(announcement_links,'[]'::jsonb))<>'array' or jsonb_array_length(coalesce(announcement_links,'[]'::jsonb))>8 then raise exception 'Invalid announcement links'; end if;
+  for v_item in select value from jsonb_array_elements(coalesce(announcement_links,'[]'::jsonb)) loop
+    if length(trim(coalesce(v_item->>'label',''))) not between 1 and 80 or not public.is_http_url(coalesce(v_item->>'url','')) then raise exception 'Invalid announcement link'; end if;
+  end loop;
+  if announcement_audience='targeted' then
+    select count(distinct x) into v_count from unnest(coalesce(recipient_ids,'{}')) x;
+    if v_count<1 or v_count>5000 then raise exception 'Personal messages need 1 to 5000 recipients'; end if;
+    if exists(select 1 from unnest(recipient_ids) x left join public.profiles p on p.id=x where p.id is null or p.status<>'active') then raise exception 'Recipient account not found or inactive'; end if;
+  end if;
+  insert into public.announcements(id,title,body,image_url,category,priority,audience,links,status,publish_at,expires_at,created_by,updated_by,updated_at,archived_at)
+  values(v_id,trim(announcement_title),announcement_body,nullif(trim(coalesce(announcement_image,'')),''),announcement_category,announcement_priority,announcement_audience,coalesce(announcement_links,'[]'::jsonb),announcement_status,announcement_publish_at,announcement_expires_at,auth.uid(),auth.uid(),now(),case when announcement_status='archived' then now() else null end)
+  on conflict(id) do update set title=excluded.title,body=excluded.body,image_url=excluded.image_url,category=excluded.category,priority=excluded.priority,audience=excluded.audience,links=excluded.links,status=excluded.status,publish_at=excluded.publish_at,expires_at=excluded.expires_at,updated_by=auth.uid(),updated_at=now(),archived_at=excluded.archived_at;
+  delete from public.announcement_recipients where announcement_id=v_id;
+  if announcement_audience='targeted' then insert into public.announcement_recipients(announcement_id,user_id) select v_id,x from (select distinct unnest(recipient_ids) x) q; end if;
+  return v_id;
+end;
+$$;
+revoke all on function public.admin_save_announcement(uuid,text,text,text,text,text,text,jsonb,text,timestamptz,timestamptz,uuid[]) from public;
+grant execute on function public.admin_save_announcement(uuid,text,text,text,text,text,text,jsonb,text,timestamptz,timestamptz,uuid[]) to authenticated;
+
+create or replace function public.admin_delete_announcement(target_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('notifications.manage') then raise exception 'Permission denied'; end if;
+  delete from public.announcements where id=target_id;
+  if not found then raise exception 'Announcement not found'; end if;
+end;
+$$;
+revoke all on function public.admin_delete_announcement(uuid) from public;
+grant execute on function public.admin_delete_announcement(uuid) to authenticated;
+
+create or replace function public.admin_list_announcements(p_status text default null,p_category text default null)
+returns table(id uuid,title text,body text,image_url text,category text,priority text,audience text,links jsonb,status text,publish_at timestamptz,expires_at timestamptz,created_at timestamptz,updated_at timestamptz,recipient_count bigint,reader_count bigint,click_count bigint)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('notifications.view') then raise exception 'Permission denied'; end if;
+  return query select a.id,a.title,a.body,a.image_url,a.category,a.priority,a.audience,a.links,
+    case when a.status='scheduled' and a.publish_at<=now() then 'published' else a.status end,
+    a.publish_at,a.expires_at,a.created_at,a.updated_at,
+    case when a.audience='all' then (select count(*) from public.profiles p where p.status='active') else (select count(*) from public.announcement_recipients r where r.announcement_id=a.id) end,
+    (select count(*) from public.announcement_reads r where r.announcement_id=a.id),
+    (select count(*) from public.announcement_clicks c where c.announcement_id=a.id)
+  from public.announcements a where (p_status is null or a.status=p_status or (p_status='published' and a.status='scheduled' and a.publish_at<=now())) and (p_category is null or a.category=p_category)
+  order by coalesce(a.publish_at,a.created_at) desc limit 200;
+end;
+$$;
+revoke all on function public.admin_list_announcements(text,text) from public;
+grant execute on function public.admin_list_announcements(text,text) to authenticated;
+
+create or replace function public.get_user_announcements(p_category text default null,p_unread boolean default false,p_limit integer default 50,p_offset integer default 0)
+returns table(id uuid,title text,body text,image_url text,category text,priority text,links jsonb,published_at timestamptz,expires_at timestamptz,read_at timestamptz,audience text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in required'; end if;
+  if not exists(select 1 from public.profiles where id=auth.uid() and status='active') then raise exception 'Active account required'; end if;
+  return query select a.id,a.title,a.body,a.image_url,a.category,a.priority,a.links,coalesce(a.publish_at,a.created_at),a.expires_at,r.read_at,a.audience
+    from public.announcements a left join public.announcement_reads r on r.announcement_id=a.id and r.user_id=auth.uid()
+    where (a.status='published' or (a.status='scheduled' and a.publish_at<=now())) and (a.expires_at is null or a.expires_at>now())
+      and (a.audience='all' or exists(select 1 from public.announcement_recipients ar where ar.announcement_id=a.id and ar.user_id=auth.uid()))
+      and (p_category is null or a.category=p_category) and (not p_unread or r.read_at is null)
+    order by case a.priority when 'urgent' then 4 when 'high' then 3 when 'normal' then 2 else 1 end desc,coalesce(a.publish_at,a.created_at) desc
+    limit greatest(1,least(coalesce(p_limit,50),100)) offset greatest(0,coalesce(p_offset,0));
+end;
+$$;
+revoke all on function public.get_user_announcements(text,boolean,integer,integer) from public;
+grant execute on function public.get_user_announcements(text,boolean,integer,integer) to authenticated;
+
+create or replace function public.mark_announcement_read(target_id uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in required'; end if;
+  if not exists(select 1 from public.profiles where id=auth.uid() and status='active') then raise exception 'Active account required'; end if;
+  if not exists(select 1 from public.announcements a where a.id=target_id and (a.status='published' or (a.status='scheduled' and a.publish_at<=now())) and (a.expires_at is null or a.expires_at>now()) and (a.audience='all' or exists(select 1 from public.announcement_recipients ar where ar.announcement_id=a.id and ar.user_id=auth.uid()))) then raise exception 'Announcement not found'; end if;
+  insert into public.announcement_reads(announcement_id,user_id) values(target_id,auth.uid()) on conflict(announcement_id,user_id) do nothing;
+end;
+$$;
+revoke all on function public.mark_announcement_read(uuid) from public;
+grant execute on function public.mark_announcement_read(uuid) to authenticated;
+
+create or replace function public.mark_all_announcements_read()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare v_count integer;
+begin
+  if auth.uid() is null then raise exception 'Sign in required'; end if;
+  if not exists(select 1 from public.profiles where id=auth.uid() and status='active') then raise exception 'Active account required'; end if;
+  insert into public.announcement_reads(announcement_id,user_id)
+    select a.id,auth.uid() from public.announcements a where (a.status='published' or (a.status='scheduled' and a.publish_at<=now())) and (a.expires_at is null or a.expires_at>now()) and (a.audience='all' or exists(select 1 from public.announcement_recipients ar where ar.announcement_id=a.id and ar.user_id=auth.uid()))
+    on conflict(announcement_id,user_id) do nothing;
+  get diagnostics v_count=row_count; return v_count;
+end;
+$$;
+revoke all on function public.mark_all_announcements_read() from public;
+grant execute on function public.mark_all_announcements_read() to authenticated;
+
+create or replace function public.record_announcement_click(target_id uuid, link_position integer)
+returns text language plpgsql security definer set search_path = '' as $$
+declare v_url text;
+begin
+  if auth.uid() is null then raise exception 'Sign in required'; end if;
+  if not exists(select 1 from public.profiles where id=auth.uid() and status='active') then raise exception 'Active account required'; end if;
+  select a.links->link_position->>'url' into v_url from public.announcements a where a.id=target_id and (a.status='published' or (a.status='scheduled' and a.publish_at<=now())) and (a.expires_at is null or a.expires_at>now()) and (a.audience='all' or exists(select 1 from public.announcement_recipients ar where ar.announcement_id=a.id and ar.user_id=auth.uid()));
+  if v_url is null or not public.is_http_url(v_url) then raise exception 'Link not found'; end if;
+  insert into public.announcement_clicks(announcement_id,user_id,link_index) values(target_id,auth.uid(),link_position);
+  return v_url;
+end;
+$$;
+revoke all on function public.record_announcement_click(uuid,integer) from public;
+grant execute on function public.record_announcement_click(uuid,integer) to authenticated;
+
+create or replace function public.admin_set_announcement_status(target_id uuid,new_status text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('notifications.manage') then raise exception 'Permission denied'; end if;
+  if new_status not in ('draft','published','archived') then raise exception 'Invalid status'; end if;
+  update public.announcements set status=new_status,publish_at=case when new_status='published' and publish_at is null then now() else publish_at end,archived_at=case when new_status='archived' then now() else null end,updated_by=auth.uid(),updated_at=now() where id=target_id;
+  if not found then raise exception 'Announcement not found'; end if;
+end;
+$$;
+revoke all on function public.admin_set_announcement_status(uuid,text) from public;
+grant execute on function public.admin_set_announcement_status(uuid,text) to authenticated;
+
+create or replace function public.admin_announcement_recipients(target_id uuid)
+returns uuid[] language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('notifications.manage') then raise exception 'Permission denied'; end if;
+  return coalesce((select array_agg(r.user_id order by r.added_at) from public.announcement_recipients r where r.announcement_id=target_id),'{}'::uuid[]);
+end;
+$$;
+revoke all on function public.admin_announcement_recipients(uuid) from public;
+grant execute on function public.admin_announcement_recipients(uuid) to authenticated;
+
+create or replace function public.public_registration_enabled()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select (value#>>'{}')::boolean from public.system_settings where key='registration_enabled'),true);
+$$;
+revoke all on function public.public_registration_enabled() from public;
+grant execute on function public.public_registration_enabled() to anon,authenticated;
+
+create trigger comments_admin_audit after update or delete on public.video_comments for each row execute function public.log_admin_row_change();
+create trigger reports_admin_audit after update or delete on public.reports for each row execute function public.log_admin_row_change();
+
+create or replace function public.admin_set_role_permissions(target_role text,permission_codes text[])
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('admins.manage') then raise exception 'Permission denied'; end if;
+  if target_role not in ('admin','moderator') then raise exception 'Built-in role cannot be changed'; end if;
+  if exists(select 1 from unnest(coalesce(permission_codes,'{}')) as items(code) where not exists(select 1 from public.admin_permissions p where p.code=items.code)) then raise exception 'Unknown permission'; end if;
+  perform pg_advisory_xact_lock(61013, 77102);
+  delete from public.admin_role_permissions where role_code=target_role;
+  insert into public.admin_role_permissions(role_code,permission_code)
+    select target_role,code from (select distinct unnest(coalesce(permission_codes,'{}')) code) p;
+  insert into public.admin_audit_events(actor_id,action,target_type,target_id,metadata)
+    values(auth.uid(),'admin.permissions.update','admin_role',target_role,jsonb_build_object('permission_count',cardinality(coalesce(permission_codes,'{}'))));
+end;
+$$;
+revoke all on function public.admin_set_role_permissions(text,text[]) from public;
+grant execute on function public.admin_set_role_permissions(text,text[]) to authenticated;
+create trigger admin_permissions_audit after insert or update or delete on public.admin_role_permissions for each row execute function public.log_admin_row_change();
+
+create or replace function public.admin_list_role_permissions()
+returns table(role_code text,role_name text,role_description text,permission_code text,permission_description text,is_granted boolean)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not public.has_admin_permission('admins.view') then raise exception 'Permission denied'; end if;
+  return query select r.code,r.name,r.description,p.code,p.description,(rp.permission_code is not null) from public.admin_roles r cross join public.admin_permissions p
+    left join public.admin_role_permissions rp on rp.role_code=r.code and rp.permission_code=p.code
+    where r.code in ('admin','moderator') order by r.code,p.code;
+end;
+$$;
+revoke all on function public.admin_list_role_permissions() from public;
+grant execute on function public.admin_list_role_permissions() to authenticated;
+
+create or replace function public.get_my_licenses()
+returns table(id uuid,license_type text,status text,game_title text,created_at timestamptz,bound_at timestamptz,revoked_at timestamptz,use_count bigint,last_used_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not exists(select 1 from public.profiles where id=auth.uid() and status='active') then raise exception 'Active account required'; end if;
+  return query select l.id,l.license_type,l.status,g.title,l.created_at,l.bound_at,l.revoked_at,l.use_count,l.last_used_at from public.licenses l left join public.games g on g.id=l.game_id where l.user_id=auth.uid() order by l.created_at desc limit 200;
+end;
+$$;
+revoke all on function public.get_my_licenses() from public;
+grant execute on function public.get_my_licenses() to authenticated;
+
+create or replace function public.log_license_use()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.admin_audit_events(actor_id,action,target_type,target_id,metadata)
+    values(new.user_id,'license.redeem','license',new.license_id::text,jsonb_build_object('game_id',new.game_id));
+  return new;
+end;
+$$;
+revoke all on function public.log_license_use() from public;
+create trigger license_use_admin_audit after insert on public.license_uses for each row execute function public.log_license_use();
+
+create or replace function public.has_active_game_license(target_game_id uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select auth.uid() is not null and exists(select 1 from public.profiles where id=auth.uid() and status='active') and exists(
+    select 1 from public.licenses l join public.games g on g.id=target_game_id
+    where l.user_id=auth.uid() and l.status='active'
+      and ((l.license_type='personal' and l.game_id=target_game_id and g.supports_personal_license)
+        or (l.license_type='universal' and l.game_id is null and g.supports_universal_license))
+  );
+$$;
+revoke all on function public.has_active_game_license(uuid) from public;
+grant execute on function public.has_active_game_license(uuid) to authenticated;
+
+create or replace function public.admin_list_user_license_history(target_user_id uuid)
+returns table(license_id uuid,license_type text,game_title text,previous_username text,new_username text,actor_username text,changed_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not (public.has_admin_permission('users.view') or public.has_admin_permission('licenses.view')) then raise exception 'Permission denied'; end if;
+  return query select h.license_id,l.license_type,g.title,oldp.username,newp.username,actor.username,h.changed_at
+    from public.license_owner_history h join public.licenses l on l.id=h.license_id left join public.games g on g.id=l.game_id
+    left join public.profiles oldp on oldp.id=h.previous_user_id left join public.profiles newp on newp.id=h.new_user_id
+    left join public.profiles actor on actor.id=h.actor_id
+    where h.previous_user_id=target_user_id or h.new_user_id=target_user_id order by h.changed_at desc limit 100;
+end;
+$$;
+revoke all on function public.admin_list_user_license_history(uuid) from public;
+grant execute on function public.admin_list_user_license_history(uuid) to authenticated;

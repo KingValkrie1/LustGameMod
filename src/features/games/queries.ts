@@ -1,9 +1,9 @@
 import "server-only";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, getCurrentProfile } from "@/lib/supabase/server";
 import { demoGames } from "@/data/demo-content";
 import type { GameContent } from "@/components/game-card";
 import type { PageResult } from "@/features/videos/queries";
-export type GameDetail = GameContent & { id?: string; description: string; version: string; fileSize: string; developer: string; publisher: string; releaseDate: string; screenshots: string[]; views: number; downloadCount: number; downloadAvailable: boolean };
+export type GameDetail = GameContent & { id?: string; description: string; version: string; fileSize: string; developer: string; publisher: string; releaseDate: string; screenshots: string[]; views: number; downloadCount: number; downloadAvailable: boolean; licensedForViewer:boolean; licenseRequired:boolean };
 export async function getGames(options: { page?: number; pageSize?: number; genre?: string; platform?: string; query?: string; sort?: "latest" | "popular" } = {}): Promise<PageResult<GameContent>> {
   const page = Math.max(1, Math.floor(options.page ?? 1)); const pageSize = Math.max(1, Math.min(24, Math.floor(options.pageSize ?? 12)));
   const client = await createSupabaseServerClient();
@@ -18,11 +18,11 @@ export async function getGameBySlug(rawSlug: string): Promise<{game:GameDetail|n
   const slug=rawSlug.trim().slice(0,120);
   if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return {game:null,demo:false};
   const client=await createSupabaseServerClient();
-  if(!client) { const item=demoGames.find(g=>g.slug===slug); return {game:item?{...item,description:"A sample game listing. Download links are not available in demo mode.",version:"—",fileSize:"—",developer:"—",publisher:"—",releaseDate:"—",screenshots:[],views:0,downloadCount:0,downloadAvailable:false}:null,demo:true}; }
-  const {data,error}=await client.from("games").select("id,title,slug,description,download_url,thumbnail_url,genre,platform,platforms,screenshots,version,file_size,developer,publisher,release_date,published_at,status").eq("slug",slug).eq("status","published").maybeSingle();
+  if(!client) { const item=demoGames.find(g=>g.slug===slug); return {game:item?{...item,description:"A sample game listing. Download links are not available in demo mode.",version:"—",fileSize:"—",developer:"—",publisher:"—",releaseDate:"—",screenshots:[],views:0,downloadCount:0,downloadAvailable:false,licensedForViewer:false,licenseRequired:false}:null,demo:true}; }
+  const {data,error}=await client.from("games").select("id,title,slug,description,download_url,thumbnail_url,genre,platform,platforms,screenshots,version,file_size,developer,publisher,release_date,published_at,status,supports_personal_license,supports_universal_license").eq("slug",slug).eq("status","published").maybeSingle();
   if(error) return {game:null,demo:false,error:"This game could not be loaded. Please try again."}; if(!data)return {game:null,demo:false};
-  const [views,downloads]=await Promise.all([client.from("game_views").select("id",{count:"exact",head:true}).eq("game_id",data.id),client.rpc("get_game_download_count",{target_game_id:data.id})]);
-  return {demo:false,game:{id:data.id,slug:data.slug,title:data.title,genre:data.genre??"Game",platform:(data.platforms??[]).join(" · ")||data.platform||"—",image:data.thumbnail_url??demoGames[0].image,downloads:String(downloads.data??0),description:data.description??"",version:data.version??"—",fileSize:data.file_size??"—",developer:data.developer??"—",publisher:data.publisher??"—",releaseDate:data.release_date??"—",screenshots:(data.screenshots??[]).filter(x=>/^https?:\/\//i.test(x)).slice(0,4),views:views.count??0,downloadCount:downloads.data??0,downloadAvailable:Boolean(data.download_url)} };
+  const profile=await getCurrentProfile();const [views,downloads,access]=await Promise.all([client.from("game_views").select("id",{count:"exact",head:true}).eq("game_id",data.id),client.rpc("get_game_download_count",{target_game_id:data.id}),profile?.status==="active"?client.rpc("has_active_game_license",{target_game_id:data.id}):Promise.resolve({data:false})]);
+  return {demo:false,game:{id:data.id,slug:data.slug,title:data.title,genre:data.genre??"Game",platform:(data.platforms??[]).join(" · ")||data.platform||"—",image:data.thumbnail_url??demoGames[0].image,downloads:String(downloads.data??0),description:data.description??"",version:data.version??"—",fileSize:data.file_size??"—",developer:data.developer??"—",publisher:data.publisher??"—",releaseDate:data.release_date??"—",screenshots:(data.screenshots??[]).filter(x=>/^https?:\/\//i.test(x)).slice(0,4),views:views.count??0,downloadCount:downloads.data??0,downloadAvailable:Boolean(data.download_url),licensedForViewer:Boolean(access.data),licenseRequired:Boolean(data.supports_personal_license||data.supports_universal_license)} };
 }
 
 /** Rank candidates by genre/platform fit, then the database's trending score (which includes popularity and recency). */

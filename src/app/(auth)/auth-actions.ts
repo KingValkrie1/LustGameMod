@@ -18,7 +18,7 @@ export async function loginAction(_previous: AuthState, formData: FormData): Pro
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Sign-in is unavailable right now." };
   const requestHeaders = await headers();
-  const clientIp = (requestHeaders.get("x-real-ip") || requestHeaders.get("x-forwarded-for")?.split(",")[0] || "unknown").slice(0, 128);
+  const clientIp = (requestHeaders.get("x-real-ip") || requestHeaders.get("x-forwarded-for")?.split(",").at(-1) || "unknown").slice(0, 128);
   const { data: allowed, error: limitError } = await supabase.rpc("check_login_rate_limit", { identifier: parsed.data.email, client_ip: clientIp });
   if (limitError || !allowed) {
     await supabase.rpc("record_auth_security_event", { event_name: "rate_limited", identifier: parsed.data.email, client_ip: clientIp });
@@ -38,6 +38,8 @@ export async function signupAction(_previous: AuthState, formData: FormData): Pr
   if (!parsed.success) return { fieldErrors: parsed.error.flatten().fieldErrors };
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { error: "Sign-up is unavailable right now." };
+  const { data: registrationEnabled, error: settingError } = await supabase.rpc("public_registration_enabled");
+  if (settingError || !registrationEnabled) return { error: "New account registration is currently disabled." };
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
   if (!siteUrl) return { error: "Sign-up is unavailable until the site URL is configured." };
   let origin: URL;

@@ -49,6 +49,6 @@ export async function requireAdminPermission(permission: string): Promise<Profil
   const profile = await requireAdmin();
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase!.rpc("has_admin_permission", { permission_code: permission });
-  if (error || !data) redirect("/admin?error=Permission%20denied");
+  if (error || !data) { await supabase!.rpc("record_auth_security_event", { event_name: "unauthorized_access" }); redirect("/admin?error=Permission%20denied"); }
   return profile;
 }
