@@ -84,6 +84,7 @@ export type Database = {
       admin_list_user_license_history: {Args:{target_user_id:string};Returns:{license_id:string;license_type:string;game_title:string|null;previous_username:string|null;new_username:string|null;actor_username:string|null;changed_at:string}[]};
       has_active_game_license: { Args:{target_game_id:string}; Returns:boolean };
       public_registration_enabled: { Args: Record<string,never>; Returns:boolean };
+      public_maintenance_mode: { Args: Record<string,never>; Returns:boolean };
       admin_overview_stats: { Args: Record<string, never>; Returns: { total_users: number; active_users: number; suspended_users: number; banned_users: number; total_videos: number; total_games: number; total_licenses: number; active_licenses: number; revoked_licenses: number; personal_licenses: number; universal_licenses: number; administrator_count: number; total_views:number;total_likes:number;total_comments:number;total_downloads:number }[] };
       admin_list_user_licenses: { Args: { target_user_id: string }; Returns: { id: string; license_type: string; status: string; key_prefix: string; key_suffix: string; game_title: string | null; created_at: string; revoked_at: string | null; use_count: number; last_used_at: string | null }[] };
       admin_list_user_activity: { Args: { target_user_id: string }; Returns: { activity_type: string; summary: string; created_at: string; target_id: string }[] };

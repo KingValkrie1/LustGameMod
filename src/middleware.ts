@@ -16,7 +16,18 @@ export async function middleware(request: NextRequest) {
       }),
     },
   });
-  await supabase.auth.getUser();
+  const { data: { user } } = await supabase.auth.getUser();
+  const { data: maintenance } = await supabase.rpc("public_maintenance_mode");
+  const pathname = request.nextUrl.pathname;
+  const allowedDuringMaintenance = pathname === "/maintenance" || pathname.startsWith("/auth/") || pathname === "/login" || pathname === "/signup" || pathname === "/admin-verify";
+  if (maintenance && !allowedDuringMaintenance) {
+    let admin = false;
+    if (user) {
+      const { data } = await supabase.rpc("has_admin_permission", { permission_code: "dashboard.view" });
+      admin = Boolean(data);
+    }
+    if (!admin) return NextResponse.redirect(new URL("/maintenance", request.url));
+  }
   return response;
 }
 

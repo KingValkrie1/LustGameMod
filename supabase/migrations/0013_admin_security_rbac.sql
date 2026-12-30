@@ -360,7 +360,7 @@ begin
   if not public.has_admin_permission('users.manage') then raise exception 'Permission denied'; end if;
   select role into current_role from public.profiles where id = target_user_id for update;
   if current_role is null then raise exception 'User not found'; end if;
-  if new_role is distinct from current_role then
+  if new_role is distinct from current_role or current_role in ('moderator','admin','super_admin') then
     if not public.has_admin_permission('admins.manage') then raise exception 'Administrator role management permission required'; end if;
     if target_user_id = auth.uid() then raise exception 'Administrators cannot change their own role'; end if;
   end if;
@@ -458,19 +458,46 @@ create or replace function public.log_admin_row_change()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare
   row_data jsonb;
+  old_data jsonb;
+  new_data jsonb;
   target text;
+  safe_metadata jsonb := jsonb_build_object('source', 'database');
 begin
   if auth.uid() is null then
     if tg_op = 'DELETE' then return old; else return new; end if;
   end if;
   row_data := case when tg_op = 'DELETE' then to_jsonb(old) else to_jsonb(new) end;
+  old_data := case when tg_op = 'INSERT' then '{}'::jsonb else to_jsonb(old) end;
+  new_data := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
   target := coalesce(row_data ->> 'id', row_data ->> 'user_id');
+  if tg_table_name = 'profiles' then
+    safe_metadata := safe_metadata || jsonb_build_object('old_role', old_data->>'role', 'new_role', new_data->>'role', 'old_status', old_data->>'status', 'new_status', new_data->>'status');
+  elsif tg_table_name = 'games' then
+    safe_metadata := safe_metadata || jsonb_build_object('title', coalesce(new_data->>'title', old_data->>'title'), 'old_status', old_data->>'status', 'new_status', new_data->>'status');
+  elsif tg_table_name = 'licenses' then
+    safe_metadata := safe_metadata || jsonb_build_object('license_type', coalesce(new_data->>'license_type', old_data->>'license_type'), 'old_status', old_data->>'status', 'new_status', new_data->>'status', 'game_id', coalesce(new_data->>'game_id', old_data->>'game_id'));
+  elsif tg_table_name = 'announcements' then
+    safe_metadata := safe_metadata || jsonb_build_object('category', coalesce(new_data->>'category', old_data->>'category'), 'old_status', old_data->>'status', 'new_status', new_data->>'status', 'audience', coalesce(new_data->>'audience', old_data->>'audience'));
+  end if;
   insert into public.admin_audit_events(actor_id, action, target_type, target_id, metadata)
-    values (auth.uid(), lower(tg_op), tg_table_name, target, jsonb_build_object('source', 'database'));
+    values (auth.uid(), lower(tg_op), tg_table_name, target, safe_metadata);
   if tg_op = 'DELETE' then return old; else return new; end if;
 end;
 $$;
 revoke all on function public.log_admin_row_change() from public;
+
+create or replace function public.guard_profile_access_fields()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  -- SQL editor/bootstrap operations have no end-user JWT. Authenticated API
+  -- callers still need an active administrator session to change access.
+  if auth.uid() is not null and (new.role is distinct from old.role or new.status is distinct from old.status) and not public.is_admin() then
+    raise exception 'Only an administrator can change profile access';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.guard_profile_access_fields() from public;
 create trigger profiles_admin_audit after update on public.profiles for each row execute function public.log_admin_row_change();
 create trigger games_admin_audit after insert or update or delete on public.games for each row execute function public.log_admin_row_change();
 create trigger licenses_admin_audit after insert or update or delete on public.licenses for each row execute function public.log_admin_row_change();
@@ -515,6 +542,8 @@ revoke all on public.admin_mfa_recovery_codes, public.auth_rate_limits,
   public.licenses, public.license_uses, public.license_owner_history from anon, authenticated;
 grant select on public.admin_roles, public.admin_permissions, public.admin_role_permissions,
   public.admin_audit_events, public.security_events, public.admin_sessions, public.system_settings to authenticated;
+revoke select on public.admin_sessions from authenticated;
+grant select (id,user_id,mfa_source,created_at,last_seen_at,expires_at,revoked_at) on public.admin_sessions to authenticated;
 
 create or replace function public.admin_overview_stats()
 returns table(
@@ -531,7 +560,7 @@ begin
     (select count(*) from public.profiles where role = 'user' and status = 'suspended'),
     (select count(*) from public.profiles where role = 'user' and status = 'banned'),
     (select count(*) from public.videos),
-    (select count(*) from public.games),
+    (select count(*) from public.games where status='published' and (supports_personal_license or supports_universal_license)),
     (select count(*) from public.licenses),
     (select count(*) from public.licenses where status = 'active'),
     (select count(*) from public.licenses where status = 'revoked'),
@@ -915,6 +944,13 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 revoke all on function public.public_registration_enabled() from public;
 grant execute on function public.public_registration_enabled() to anon,authenticated;
+
+create or replace function public.public_maintenance_mode()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select coalesce((select (value#>>'{}')::boolean from public.system_settings where key='maintenance_mode'),false);
+$$;
+revoke all on function public.public_maintenance_mode() from public;
+grant execute on function public.public_maintenance_mode() to anon,authenticated;
 
 create trigger comments_admin_audit after update or delete on public.video_comments for each row execute function public.log_admin_row_change();
 create trigger reports_admin_audit after update or delete on public.reports for each row execute function public.log_admin_row_change();
