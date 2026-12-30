@@ -9,7 +9,7 @@ const items = [
   { href: "/videos", label: "Videos", icon: Video },
   { href: "/games", label: "Games", icon: Gamepad2 },
   { href: "/top", label: "Top", icon: Trophy },
-  { href: "/discover", label: "Discover", icon: Compass },
+  { href: "/search", label: "Discover", icon: Compass },
 ];
 
 export function SiteNav() {
