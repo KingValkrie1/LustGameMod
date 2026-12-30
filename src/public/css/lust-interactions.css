@@ -1,0 +1,238 @@
+.preview_header__XF9tt:has(.preview-extra_moreMenu__AaH9A[open]) {
+  z-index: 220;
+}
+
+.preview-extra_moreMenu__AaH9A {
+  position: static;
+}
+
+.preview-extra_moreMenu__AaH9A summary {
+  position: relative;
+  z-index: 222;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: transparent;
+  transition: background-color 180ms ease, color 180ms ease;
+  touch-action: manipulation;
+}
+
+.preview-extra_moreMenu__AaH9A summary:hover,
+.preview-extra_moreMenu__AaH9A[open] summary {
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  color: var(--accent);
+}
+
+.preview-extra_moreMenu__AaH9A summary:focus-visible,
+.preview-extra_menuPanel__D4FKm a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.preview-extra_moreMenu__AaH9A summary svg {
+  width: 24px;
+  height: 24px;
+}
+
+.preview-extra_moreMenu__AaH9A summary svg line {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(.2, .75, .25, 1), opacity 160ms ease;
+}
+
+.preview-extra_moreMenu__AaH9A[open] summary svg line:first-child {
+  transform: translateY(6px) rotate(45deg);
+}
+
+.preview-extra_moreMenu__AaH9A[open] summary svg line:nth-child(2) {
+  opacity: 0;
+  transform: scaleX(.2);
+}
+
+.preview-extra_moreMenu__AaH9A[open] summary svg line:last-child {
+  transform: translateY(-6px) rotate(-45deg);
+}
+
+.preview-extra_moreMenu__AaH9A::before {
+  content: "";
+  display: none;
+}
+
+.preview-extra_moreMenu__AaH9A[open]::before {
+  position: absolute;
+  z-index: 221;
+  top: 100%;
+  right: calc(-1 * clamp(18px, 4vw, 58px));
+  left: calc(-1 * clamp(18px, 4vw, 58px));
+  display: block;
+  height: calc(100dvh - 70px);
+  background: rgba(4, 3, 2, .62);
+  content: "";
+  pointer-events: auto;
+}
+
+.preview-extra_menuPanel__D4FKm {
+  position: absolute;
+  z-index: 223;
+  top: 100%;
+  left: 0;
+  display: flex;
+  width: min(84vw, 420px);
+  height: calc(100dvh - 70px);
+  max-height: none;
+  flex-direction: column;
+  gap: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 24px 18px calc(18px + env(safe-area-inset-bottom));
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0 12px 0 0;
+  background: var(--surface);
+  box-shadow: 18px 12px 36px rgba(0, 0, 0, .24);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.preview-extra_menuPanel__D4FKm::before {
+  display: block;
+  margin: -24px -18px 20px;
+  padding: 25px 24px 20px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 46%, var(--border));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 19%, var(--surface)), var(--surface));
+  color: var(--text);
+  content: "DARK SIDE\A Stories worth staying up for";
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  line-height: 1.35;
+  white-space: pre-line;
+}
+
+.preview-extra_menuPanel__D4FKm a {
+  position: relative;
+  display: flex;
+  min-height: 54px;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 10px 4px 0;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 15px;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(1)::before,
+.preview-extra_menuPanel__D4FKm a:nth-child(4)::before,
+.preview-extra_menuPanel__D4FKm a:nth-child(8)::before {
+  position: absolute;
+  top: -26px;
+  left: 0;
+  color: var(--accent);
+  content: "";
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .14em;
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(1) {
+  margin-top: 22px;
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(1)::before {
+  content: "BROWSE";
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(4),
+.preview-extra_menuPanel__D4FKm a:nth-child(8) {
+  margin-top: 34px;
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(4)::before {
+  content: "MY LIBRARY";
+}
+
+.preview-extra_menuPanel__D4FKm a:nth-child(8)::before {
+  content: "MORE";
+}
+
+.preview-extra_menuPanel__D4FKm a:hover {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-raised));
+  color: var(--text);
+}
+
+.preview-extra_menuPanel__D4FKm a svg {
+  box-sizing: content-box;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface-raised);
+  color: var(--accent);
+}
+
+.preview-extra_menuPanel__D4FKm a::after {
+  margin-left: auto;
+  color: var(--muted);
+  content: "›";
+  font-size: 26px;
+  line-height: 1;
+}
+
+.preview-extra_menuPanel__D4FKm::after {
+  margin-top: auto;
+  padding: 18px 0 2px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  content: "18+   Adults only. Browse responsibly.";
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .preview_header__XF9tt:has(.preview-extra_moreMenu__AaH9A[open]) {
+    z-index: 220;
+  }
+
+  .preview-extra_moreMenu__AaH9A[open]::before {
+    height: calc(100dvh - 64px);
+  }
+
+  .preview-extra_menuPanel__D4FKm {
+    width: min(84vw, 420px);
+    height: calc(100dvh - 64px);
+    padding: 20px 18px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .preview-extra_menuPanel__D4FKm::before {
+    margin: -20px -18px 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-extra_moreMenu__AaH9A summary,
+  .preview-extra_moreMenu__AaH9A summary svg line,
+  .preview-extra_menuPanel__D4FKm a,
+  .visual-motion_mediaTile__FtXV6,
+  .game-detail-experience_reveal__DiOJM {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.visual-motion_mediaTile__FtXV6,
+.game-detail-experience_reveal__DiOJM {
+  animation: none !important;
+  animation-timeline: auto !important;
+  animation-range: normal !important;
+  clip-path: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+.visual-motion_mediaTile__FtXV6:hover {
+  box-shadow: none !important;
+  transform: none !important;
+}
