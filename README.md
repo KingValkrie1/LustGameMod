@@ -31,6 +31,7 @@ The Vercel root has its own package and Next configuration so the existing repos
 ## Important routes
 
 - `/admin`: dashboard overview
+- `/admin-preview`: read-only dashboard layout preview with sample metrics
 - `/admin/users`: searchable user directory and account status
 - `/admin/licenses`: key management
 - `/admin/admins`: administrator roles and granular permissions

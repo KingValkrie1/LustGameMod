@@ -17,7 +17,9 @@ export async function adminOverview() {
     db.from("video_views").select("id",{count:"exact",head:true}),db.from("video_likes").select("id",{count:"exact",head:true}),db.from("video_comments").select("id",{count:"exact",head:true}),db.from("downloads").select("id",{count:"exact",head:true}),
     db.rpc("get_discovery_ranking",{content_kind:"video",ranking_metric:"views",ranking_period:"all",result_limit:8})
   ]);
-  const s=summary.data?.[0]; return {users:s?.total_users??0,activeUsers:s?.active_users??0,bannedUsers:s?.banned_users??0,licenses:s?.total_licenses??0,activeLicenses:s?.active_licenses??0,revokedLicenses:s?.revoked_licenses??0,personalKeys:s?.personal_licenses??0,universalKeys:s?.universal_licenses??0,admins:s?.administrator_count??0,videos:s?.total_videos??videos.count??0,games:s?.total_games??0,views:s?.total_views??views.count??0,likes:s?.total_likes??likes.count??0,comments:s?.total_comments??comments.count??0,downloads:s?.total_downloads??downloads.count??0,systemStatus:summary.error||top.error?"degraded":"operational",topVideos:(top.data??[]).map((x:any)=>({title:x.title,views:x.views}))};
+  const s=summary.data?.[0];
+  const queryFailed=[summary,videos,views,likes,comments,downloads,top].some(result=>Boolean(result.error));
+  return {users:s?.total_users??0,activeUsers:s?.active_users??0,bannedUsers:s?.banned_users??0,licenses:s?.total_licenses??0,activeLicenses:s?.active_licenses??0,revokedLicenses:s?.revoked_licenses??0,personalKeys:s?.personal_licenses??0,universalKeys:s?.universal_licenses??0,admins:s?.administrator_count??0,videos:s?.total_videos??videos.count??0,games:s?.total_games??0,views:s?.total_views??views.count??0,likes:s?.total_likes??likes.count??0,comments:s?.total_comments??comments.count??0,downloads:s?.total_downloads??downloads.count??0,systemStatus:queryFailed?"degraded":"operational",topVideos:(top.data??[]).map((x:any)=>({title:x.title,views:x.views}))};
 }
 export async function adminStats(period:"7"|"30"|"90"|"all") {
   await requireAdminPermission("statistics.view"); const db=await createSupabaseServerClient(); if(!db)return [];
