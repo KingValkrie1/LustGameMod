@@ -1,2 +1,0 @@
-export function rankByRelevance<T extends Record<string,unknown>>(items:T[],query:string,fields:(keyof T)[]):T[]{const terms=query.toLocaleLowerCase().split(/\s+/).filter(Boolean);if(!terms.length)return items;return [...items].sort((a,b)=>score(b,terms,fields)-score(a,terms,fields));}
-function score<T extends Record<string,unknown>>(item:T,terms:string[],fields:(keyof T)[]){return terms.reduce((n,term)=>n+fields.reduce((sum,f,i)=>sum+(String(item[f]??"").toLocaleLowerCase().includes(term)?(i===0?5:2):0),0),0);}

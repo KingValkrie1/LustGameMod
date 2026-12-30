@@ -1,7 +1,0 @@
-import Link from "next/link";
-import { redirect } from "next/navigation";
-import { VideoCard } from "@/components/video-card";
-import { clearHistoryAction,removeHistoryAction } from "@/features/activity/actions";
-import { getWatchHistory } from "@/features/comments/queries";
-import { getCurrentProfile } from "@/lib/supabase/server";
-export default async function HistoryPage(){const profile=await getCurrentProfile();if(!profile)redirect("/login?next=%2Fhistory");const result=await getWatchHistory();return <main className="account-page"><header className="account-heading"><p className="eyebrow">YOUR LIBRARY</p><h1>Watch history</h1>{result.items.length>0&&<form action={clearHistoryAction}><button className="text-button">Clear history</button></form>}</header>{result.error?<p role="alert">{result.error}</p>:result.items.length?<div className="video-grid">{result.items.filter((v):v is NonNullable<typeof v>=>!!v).map(v=><article key={v.videoId}><VideoCard video={{...v,progressSeconds:v.progress} as any}/><p className="upload-time">Resume at {Math.floor(v.progress/60)}:{String(v.progress%60).padStart(2,"0")}</p><form action={removeHistoryAction.bind(null,v.videoId)}><button className="text-button">Remove from history</button></form></article>)}</div>:<section className="empty-state"><h2>Your history is empty</h2><p>Videos you watch will appear here.</p><Link href="/videos">Browse videos</Link></section>}</main>}

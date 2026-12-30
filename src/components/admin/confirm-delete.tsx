@@ -1,2 +1,0 @@
-"use client";
-export function ConfirmDelete({action,id,kind}:{action:(formData:FormData)=>void|Promise<void>;id:string;kind?:string}){return <form action={action} onSubmit={event=>{if(!window.confirm("Delete this item? This cannot be undone."))event.preventDefault();}}><input type="hidden" name="id" value={id}/>{kind&&<input type="hidden" name="kind" value={kind}/>}<button className="text-rose-300">Delete</button></form>}
