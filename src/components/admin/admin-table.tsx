@@ -1,0 +1,1 @@
+export function AdminTable({children}:{children:React.ReactNode}){return <div className="overflow-x-auto rounded-xl border border-white/10"><table className="w-full min-w-[680px] text-left text-sm">{children}</table></div>}
