@@ -1,0 +1,2 @@
+import Link from "next/link";
+export function FilterBar({ items, active, base = "/search" }: { items: {label:string;value:string}[]; active:string; base?:string }) { return <nav className="filter-bar" aria-label="Filters">{items.map(x=><Link className={active===x.value?"filter-active":""} href={`${base}${base.includes("?")?"&":"?"}type=${encodeURIComponent(x.value)}`} key={x.value}>{x.label}</Link>)}</nav> }

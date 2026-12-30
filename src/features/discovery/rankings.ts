@@ -1,0 +1,13 @@
+import "server-only";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { demoGames,demoVideos } from "@/data/demo-content";
+import type { VideoContent } from "@/components/video-card";
+import type { GameContent } from "@/components/game-card";
+import type { RankingPeriod } from "@/lib/ranking";
+import { getRecommendations } from "@/lib/recommendations";
+export type RankingMetric="trending"|"views"|"likes"|"downloads";
+export async function getRankedContent(kind:"video"|"game"|"all",metric:RankingMetric,period:RankingPeriod,limit=24){const client=await createSupabaseServerClient();if(!client){return kind==="game"?{items:demoGames.slice(0,limit).map(game=>({kind:"game" as const,game})),demo:true}:{items:demoVideos.slice(0,limit).map(video=>({kind:"video" as const,video})),demo:true};}const {data,error}=await client.rpc("get_discovery_ranking",{content_kind:kind,ranking_metric:metric,ranking_period:period,result_limit:Math.min(48,Math.max(1,limit))});if(error)return {items:[],demo:false,error:"Rankings could not be loaded. Please try again."};return {items:(data??[]).map(r=>r.kind==="game"?{kind:"game" as const,game:{slug:r.slug,title:r.title,genre:r.genre??r.category??"Game",platform:r.platform??"",image:r.image_url??demoGames[0].image,downloads:String(metric==="views"?r.views:r.downloads),statLabel:metric==="views"?"views":"downloads",statIcon:metric!=="views"}}:{kind:"video" as const,video:{slug:r.slug,title:r.title,category:r.category??"Video",duration:"",uploadedAt:r.published_at??undefined,views:String(metric==="likes"?r.likes:r.views),statLabel:metric==="likes"?"likes":"views",image:r.image_url??demoVideos[0].image}}),demo:false};}
+export async function getHomeRecommendations(){const client=await createSupabaseServerClient();let interests:string[]=[];if(client){const {data:{user}}=await client.auth.getUser();if(user){const {data}=await client.rpc("get_user_discovery_interests");interests=data??[];}}
+ const [videoPool,gamePool]=await Promise.all([getRankedContent("video",interests.length?"views":"trending","week",48),getRankedContent("game",interests.length?"downloads":"trending","week",48)]);
+ const videos=("items" in videoPool?videoPool.items:[]).flatMap(item=>{const value=(item as {video?:VideoContent}).video;return value?[value]:[]});const games=("items" in gamePool?gamePool.items:[]).flatMap(item=>{const value=(item as {game?:GameContent}).game;return value?[value]:[]});
+ return {videos:getRecommendations(videos,interests,8),games:getRecommendations(games,interests,6),demo:videoPool.demo||gamePool.demo,error:videoPool.error||gamePool.error};}

@@ -1,0 +1,4 @@
+"use client";
+import { useEffect, useState, type ReactNode } from "react";
+export function DiscoveryShell({children}:{children:ReactNode}) { const [slow,setSlow]=useState(false); useEffect(()=>{ const nav=navigator as Navigator&{connection?:{effectiveType?:string;saveData?:boolean;addEventListener?:Function;removeEventListener?:Function}}; const update=()=>setSlow(Boolean(nav.connection?.saveData||["slow-2g","2g","3g"].includes(nav.connection?.effectiveType??""))); update(); nav.connection?.addEventListener?.("change",update); return ()=>nav.connection?.removeEventListener?.("change",update); },[]); return <div className={slow?"discovery slow-network":"discovery"} data-loading-hint={slow?"reduced":"standard"}>{children}</div> }
+export function LoadingSkeleton(){return <div className="skeleton-grid" aria-label="Loading content">{Array.from({length:4},(_,i)=><div className="skeleton-card" key={i}><div/><span/><span/></div>)}</div>}
