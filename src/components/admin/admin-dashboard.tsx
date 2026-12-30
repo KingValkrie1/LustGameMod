@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Activity, ArrowUpRight, Gamepad2, KeyRound, ShieldCheck, Users, Video } from "lucide-react";
-import { adminOverview } from "@/features/admin/queries";
+import type { adminOverview } from "@/features/admin/queries";
 
 export type AdminDashboardData = Awaited<ReturnType<typeof adminOverview>>;
 type Overview = AdminDashboardData;
@@ -84,18 +84,25 @@ export function AdminDashboard({ data, preview = false }: { data: AdminDashboard
 
   return (
     <main className="mx-auto max-w-[1500px] px-3 py-6 sm:px-5 sm:py-8">
-      {preview && <section aria-label="Preview notice" className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-pink-300/15 bg-pink-300/[.06] px-4 py-3 text-xs leading-5 text-pink-100/80"><span className="rounded-full bg-pink-300/15 px-2 py-0.5 font-semibold uppercase tracking-wide text-pink-200">Preview</span><span>Sample figures for layout review. This screen is read-only and does not expose account data.</span></section>}
+      {preview && <section aria-label="Data status" className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[.03] px-4 py-3 text-xs leading-5 text-white/65"><span className="rounded-full border border-white/10 px-2 py-0.5 font-semibold uppercase tracking-wide text-white/70">No database</span><span>Counts stay at 0 until Supabase is connected. No sample account or activity numbers are shown.</span></section>}
       <header className="mb-6 flex flex-col gap-4 sm:mb-8 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[.22em] text-pink-300">Platform overview</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">Dashboard</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-white/55">A clear view of account health, licenses, catalog size, and platform activity.</p>
         </div>
-        <Link href="/admin/statistics" className="admin-nav-link inline-flex min-h-11 w-fit items-center gap-2 rounded-xl px-4 text-sm text-white/80">
-          <Activity aria-hidden="true" size={16} />
-          View statistics
-          <ArrowUpRight aria-hidden="true" size={15} className="text-pink-300" />
-        </Link>
+        {preview ? (
+          <span aria-disabled="true" className="admin-nav-link inline-flex min-h-11 w-fit items-center gap-2 rounded-xl px-4 text-sm text-white/45">
+            <Activity aria-hidden="true" size={16} />
+            Statistics after setup
+          </span>
+        ) : (
+          <Link href="/admin/statistics" className="admin-nav-link inline-flex min-h-11 w-fit items-center gap-2 rounded-xl px-4 text-sm text-white/80">
+            <Activity aria-hidden="true" size={16} />
+            View statistics
+            <ArrowUpRight aria-hidden="true" size={15} className="text-pink-300" />
+          </Link>
+        )}
       </header>
 
       <section aria-label="System health" className="admin-glass flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
@@ -145,7 +152,7 @@ export function AdminDashboard({ data, preview = false }: { data: AdminDashboard
               <h2 id="top-videos-heading" className="text-lg font-semibold">Top videos</h2>
               <p className="mt-1 text-sm text-white/45">Most viewed content across all time</p>
             </div>
-            <Link className="text-sm font-medium text-pink-300 hover:text-pink-200" href="/admin/statistics">View statistics <span aria-hidden="true">→</span></Link>
+            {preview ? <span className="text-xs text-white/35">Available after setup</span> : <Link className="text-sm font-medium text-pink-300 hover:text-pink-200" href="/admin/statistics">View statistics <span aria-hidden="true">→</span></Link>}
           </div>
           {data.topVideos.length ? (
             <ol className="mt-4 grid gap-2">
@@ -171,18 +178,14 @@ export function AdminDashboard({ data, preview = false }: { data: AdminDashboard
             <p className="mt-1 text-sm text-white/45">Jump to a common admin task</p>
           </div>
           <div className="mt-4 grid gap-2">
-            {quickActions.map(({ label, href, icon: Icon, detail }) => (
-              <Link key={href} href={href} className="admin-nav-link group flex min-h-14 items-center gap-3 rounded-xl px-3 py-2.5 sm:px-4">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/[.04] text-pink-200 group-hover:bg-pink-300/10">
-                  <Icon aria-hidden="true" size={16} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-white/80">{label}</span>
-                  <span className="mt-0.5 block truncate text-xs text-white/40">{detail}</span>
-                </span>
-                <ArrowUpRight aria-hidden="true" size={15} className="shrink-0 text-pink-300/70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
-              </Link>
-            ))}
+            {quickActions.map(({ label, href, icon: Icon, detail }) => {
+              const item = <><span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/[.04] text-pink-200"><Icon aria-hidden="true" size={16} /></span><span className="min-w-0 flex-1"><span className="block text-sm font-medium text-white/80">{label}</span><span className="mt-0.5 block truncate text-xs text-white/40">{preview ? "Available after Supabase setup" : detail}</span></span>{preview ? <span className="shrink-0 rounded-full border border-white/10 px-2 py-1 text-[10px] text-white/35">Locked</span> : <ArrowUpRight aria-hidden="true" size={15} className="shrink-0 text-pink-300/70 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />}</>;
+              return preview ? (
+                <div key={href} aria-disabled="true" className="admin-nav-link flex min-h-14 cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2.5 opacity-60 sm:px-4">{item}</div>
+              ) : (
+                <Link key={href} href={href} className="admin-nav-link group flex min-h-14 items-center gap-3 rounded-xl px-3 py-2.5 sm:px-4">{item}</Link>
+              );
+            })}
           </div>
         </section>
       </div>

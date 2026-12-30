@@ -8,6 +8,13 @@ export async function adminList(table: "videos"|"games"|"categories"|"profiles"|
   const {data}=await db.from(table).select("*").order(order,{ascending:false}).limit(Math.min(Math.max(limit,1),100));
   return data ?? [];
 }
+export async function adminGameDetail(id: string) {
+  await requireAdminPermission("content.manage");
+  const db = await createSupabaseServerClient();
+  if (!db) return null;
+  const { data, error } = await db.from("games").select("*").eq("id", id).maybeSingle();
+  return error ? null : data;
+}
 export async function adminOverview() {
   await requireAdminPermission("dashboard.view"); const db=await createSupabaseServerClient();
   const empty={users:0,activeUsers:0,bannedUsers:0,licenses:0,activeLicenses:0,revokedLicenses:0,personalKeys:0,universalKeys:0,admins:0,videos:0,games:0,views:0,likes:0,comments:0,downloads:0,systemStatus:"unavailable",topVideos:[] as {title:string;views:number}[]}; if(!db)return empty;

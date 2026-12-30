@@ -31,7 +31,8 @@ The Vercel root has its own package and Next configuration so the existing repos
 ## Important routes
 
 - `/admin`: dashboard overview
-- `/admin-preview`: read-only dashboard layout preview with sample metrics
+- `/admin-preview`: read-only layout preview with zeroed metrics until Supabase is connected
+- `/admin/games/[id]`: dedicated full-page game editor
 - `/admin/users`: searchable user directory and account status
 - `/admin/licenses`: key management
 - `/admin/admins`: administrator roles and granular permissions
